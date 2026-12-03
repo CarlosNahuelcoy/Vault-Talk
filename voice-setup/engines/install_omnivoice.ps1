@@ -29,6 +29,25 @@ function Msvcp {
     }
 }
 
+# OmniVoice crashes while loading on some new NVIDIA cards (RTX 50xx) when Hugging Face's compiled
+# kernels are used: the model and its audio tokenizer load with use_kernels=False. Only where this
+# transformers accepts the argument, and once (the launcher repeats it for older installs).
+function NoKernels {
+    $site = Join-Path $python "Lib\site-packages"
+    $utils = Join-Path $site "transformers\modeling_utils.py"
+    if (-not (Test-Path $utils) -or -not (Select-String $utils -Pattern '"use_kernels"' -SimpleMatch -Quiet)) { return }
+    $utf8 = New-Object Text.UTF8Encoding $false
+    $patches = @(
+        @((Join-Path $site "omnivoice_server\services\model.py"), '(from_pretrained_kwargs = \{)(\r?\n)([ \t]*)', '$1$2$3"use_kernels": False,$2$3'),
+        @((Join-Path $site "omnivoice\models\omnivoice.py"), '(HiggsAudioV2TokenizerModel\.from_pretrained\(\s*audio_tokenizer_path,\s*device_map=tokenizer_device)', '$1, use_kernels=False'))
+    foreach ($p in $patches) {
+        if (-not (Test-Path $p[0])) { continue }
+        $text = [IO.File]::ReadAllText($p[0])
+        if ($text.Contains("use_kernels") -or $text -notmatch $p[1]) { continue }
+        [IO.File]::WriteAllText($p[0], ([regex]$p[1]).Replace($text, $p[2], 1), $utf8)
+    }
+}
+
 function Step([string]$text) { [IO.File]::WriteAllText($flag, $text) }
 
 function Run([string]$what, [string[]]$arguments) {
@@ -69,6 +88,7 @@ try {
     Step (L "downloading OmniVoice (about 500 MB)" "descargando OmniVoice (unos 500 MB)")
     Run "OmniVoice" @("-m", "pip", "install", "-q", "--no-warn-script-location", "omnivoice==0.1.5", "omnivoice-server==0.2.5")
     Msvcp
+    NoKernels
     if (-not (Test-Path (Join-Path $python "Lib\site-packages\omnivoice_server"))) { throw (L "omnivoice-server didn't install." "omnivoice-server no se instalo.") }
 
     # the model, now, so the first line in the game doesn't wait for 3 GB (the mods only download it
